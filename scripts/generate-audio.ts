@@ -184,7 +184,10 @@ async function generateGemini(text: string, outputPath: string, voiceName: strin
   const data = await res.json() as {
     candidates: Array<{ content: { parts: Array<{ inlineData: { data: string } }> } }>;
   };
-  const b64 = data.candidates[0].content.parts[0].inlineData.data;
+  // Use native JSON (not jq/spawnSync) — spawnSync default maxBuffer=1MB would truncate
+  // audio responses >~17s of PCM at 24kHz/16-bit/mono.
+  const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+  if (!b64) throw new Error(`Gemini TTS: missing audio data in response: ${JSON.stringify(data).slice(0, 200)}`);
   const pcmBuffer = Buffer.from(b64, 'base64');
 
   // Write PCM to temp file, then convert to MP3 with FFmpeg (L16, 24kHz, mono)
@@ -195,7 +198,7 @@ async function generateGemini(text: string, outputPath: string, voiceName: strin
     'ffmpeg',
     ['-y', '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', tmpPcm,
       '-codec:a', 'libmp3lame', '-b:a', '128k', outputPath],
-    { encoding: 'utf-8', timeout: 15000 }
+    { encoding: 'utf-8', timeout: 60000, maxBuffer: 50 * 1024 * 1024 }
   );
   fs.unlinkSync(tmpPcm);
   if (ff.status !== 0) throw new Error(`PCM→MP3 failed: ${ff.stderr}`);
