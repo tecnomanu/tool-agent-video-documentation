@@ -4,7 +4,7 @@
 
 An **agent skill** that records documentation videos for web apps.
 
-Combines **Playwright** (browser recording) + **TTS narration** (Piper / ElevenLabs / OpenAI) + **FFmpeg** (synced audio assembly). Output is an `.mp4` with narration timed to browser interactions. Optionally generates a **React docs site** with all videos embedded.
+Combines **Playwright** (browser recording) + **TTS narration** (Piper / ElevenLabs / 60db / OpenAI) + **FFmpeg** (synced audio assembly). Output is an `.mp4` with narration timed to browser interactions. Optionally generates a **React docs site** with all videos embedded.
 
 ---
 
@@ -26,7 +26,7 @@ The agent handles everything: setup, analysis, flow authoring, recording, and do
 
 ```
 Playwright  →  TTS narration  →  FFmpeg assembly  →  React docs site
-(browser)      (Piper / ElevenLabs / OpenAI)          (Vite + React)
+(browser)      (Piper / ElevenLabs / 60db / OpenAI)   (Vite + React)
 ```
 
 Projects live **inside your own repo**, not inside the skill:
@@ -55,9 +55,10 @@ your-project/
 |----------|---------|------|
 | **Piper** | Good | **Free** — runs locally |
 | **ElevenLabs** | Excellent | Free tier / paid |
+| **60db** | Excellent | Free tier / paid |
 | **OpenAI TTS** | Very good | Paid API |
 
-Configure via `.env` (the setup wizard handles this on first run).
+Configure via `.env` (the setup wizard handles this on first run). See [TTS-PROVIDERS.md](TTS-PROVIDERS.md) for full per-provider config.
 
 ---
 
