@@ -3,6 +3,7 @@
  *
  * Providers (set TTS_PROVIDER in .env):
  *   elevenlabs (default) — Bella voice, eleven_multilingual_v2
+ *   60db                 — system default voice (requires SIXTYDB_API_KEY)
  *   openai               — nova voice, tts-1-hd (requires OPENAI_API_KEY)
  *   google               — Kore voice, gemini-2.5-flash-preview-tts (requires GEMINI_API_KEY)
  *   piper                — Daniela voice (es_AR), FREE, local or server
@@ -108,6 +109,8 @@ function resolveVoices(lang: string | undefined) {
   const L = lang?.toUpperCase();
   return {
     elevenlabs: (L && process.env[`ELEVENLABS_VOICE_${L}_ID`]) ?? process.env.ELEVENLABS_VOICE_ID ?? 'EXAVITQu4vr4xnSDxMaL',
+    // 60db: no hardcoded default — when unset, voice_id is omitted so the API uses its system default
+    sixtydb:    (L && process.env[`SIXTYDB_VOICE_${L}_ID`])    ?? process.env.SIXTYDB_VOICE_ID,
     openai:     (L && process.env[`OPENAI_VOICE_${L}`])        ?? process.env.OPENAI_VOICE        ?? 'nova',
     gemini:     (L && process.env[`GEMINI_VOICE_${L}`])        ?? process.env.GEMINI_VOICE        ?? 'Kore',
     piper:      (L && process.env[`PIPER_VOICE_${L}`])         ?? process.env.PIPER_VOICE         ?? 'es_AR-daniela-high',
@@ -133,6 +136,43 @@ async function generateElevenLabs(text: string, outputPath: string, voiceId: str
     chunks.push(Buffer.from(chunk));
   }
   fs.writeFileSync(outputPath, Buffer.concat(chunks));
+}
+
+// ── 60db ──────────────────────────────────────────────────────────────────────
+// Batch synthesis: returns JSON with base64-encoded MP3 (no FFmpeg transcode needed).
+async function generate60db(text: string, outputPath: string, voiceId: string | undefined): Promise<void> {
+  const body: Record<string, unknown> = {
+    text,
+    output_format: 'mp3',
+    enhance: (process.env.SIXTYDB_ENHANCE ?? 'true') === 'true',
+    speed: parseFloat(process.env.SIXTYDB_SPEED ?? '1'),
+    stability: parseFloat(process.env.SIXTYDB_STABILITY ?? '50'),
+    similarity: parseFloat(process.env.SIXTYDB_SIMILARITY ?? '75'),
+  };
+  // Omit voice_id when unset so the API falls back to its system default voice
+  if (voiceId) body.voice_id = voiceId;
+
+  const res = await fetch('https://api.60db.ai/tts-synthesize', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.SIXTYDB_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) throw new Error(`60db TTS error ${res.status}: ${await res.text()}`);
+
+  const data = await res.json() as {
+    success: boolean;
+    message?: string;
+    audio_base64?: string;
+  };
+  if (!data.success || !data.audio_base64) {
+    throw new Error(`60db TTS failed: ${data.message ?? 'no audio returned'}`);
+  }
+
+  fs.writeFileSync(outputPath, Buffer.from(data.audio_base64, 'base64'));
 }
 
 // ── OpenAI TTS ────────────────────────────────────────────────────────────────
@@ -270,6 +310,9 @@ async function main(): Promise<void> {
   if (PROVIDER === 'elevenlabs' && !process.env.ELEVENLABS_API_KEY) {
     console.error('Missing ELEVENLABS_API_KEY in .env'); process.exit(1);
   }
+  if (PROVIDER === '60db' && !process.env.SIXTYDB_API_KEY) {
+    console.error('Missing SIXTYDB_API_KEY in .env'); process.exit(1);
+  }
   if (PROVIDER === 'openai' && !process.env.OPENAI_API_KEY) {
     console.error('Missing OPENAI_API_KEY in .env (or set TTS_PROVIDER=elevenlabs)'); process.exit(1);
   }
@@ -295,7 +338,9 @@ async function main(): Promise<void> {
 
   const voices = resolveVoices(lang);
   const piperServerUrl = process.env.PIPER_SERVER_URL;
-  const label = PROVIDER === 'openai'
+  const label = PROVIDER === '60db'
+    ? `60db / ${voices.sixtydb ?? 'system default'}${lang ? ` [${lang}]` : ''}`
+    : PROVIDER === 'openai'
     ? `OpenAI / ${voices.openai}${lang ? ` [${lang}]` : ''}`
     : PROVIDER === 'google'
     ? `Google Gemini TTS / ${voices.gemini}${lang ? ` [${lang}]` : ''}`
@@ -322,7 +367,9 @@ async function main(): Promise<void> {
     const pct = Math.round((narrationIndex / narrationSteps.length) * 100);
     process.stdout.write(`🎙  [${narrationIndex}/${narrationSteps.length}] (${pct}%) [${step.id}] Generating... `);
 
-    if (PROVIDER === 'openai') {
+    if (PROVIDER === '60db') {
+      await generate60db(step.narration, audioPath, voices.sixtydb);
+    } else if (PROVIDER === 'openai') {
       await generateOpenAI(step.narration, audioPath, voices.openai);
     } else if (PROVIDER === 'google') {
       await generateGemini(step.narration, audioPath, voices.gemini);
