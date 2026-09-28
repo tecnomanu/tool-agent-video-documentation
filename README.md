@@ -4,7 +4,7 @@
 
 An **agent skill** that records documentation videos for web apps.
 
-Combines **Playwright** (browser recording) + **TTS narration** (Piper / ElevenLabs / OpenAI) + **FFmpeg** (synced audio assembly). Output is an `.mp4` with narration timed to browser interactions. Optionally generates a **React docs site** with all videos embedded.
+Combines **Playwright** (browser recording) + **TTS narration** (Piper / ElevenLabs / OpenAI / Gemini / QVox) + **FFmpeg** (synced audio assembly). Output is an `.mp4` with narration timed to browser interactions. Optionally generates a **React docs site** with all videos embedded.
 
 ---
 
@@ -56,8 +56,17 @@ your-project/
 | **Piper** | Good | **Free** — runs locally |
 | **ElevenLabs** | Excellent | Free tier / paid |
 | **OpenAI TTS** | Very good | Paid API |
+| **Google Gemini** | Excellent | Free tier (AI Studio) |
+| **QVox** (Qwen3-TTS) | Very good | **Free** — local server, voice cloning |
 
-Configure via `.env` (the setup wizard handles this on first run).
+Configure via `.env` (the setup wizard handles this on first run). A project can
+override it with its own `.video-docs/.env` — e.g. narrate one app with a cloned
+QVox voice while the default stays on another provider.
+
+Beyond clicks and typing, flows can frame what the narration talks about with
+`highlight` (a labelled callout box over a dimmed page), fill native `select`s,
+`draw` a visible signature, run `eval` snippets, and open real emails with
+`mailpit_open` — see `SKILL.md` for every action.
 
 ---
 

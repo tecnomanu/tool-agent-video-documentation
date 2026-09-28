@@ -19,6 +19,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import type { Flow, FlowStep, SetupStep, ProjectConfig } from './types.js';
 import { projectRootFromFlow, detectLangFromFlow, projectPaths } from './paths.js';
+import { openMailpitLink } from './paths.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -53,6 +54,14 @@ async function executeStep(
       await page.keyboard.type(resolve(step.value!), { delay: 50 }); // faster than real recording
       break;
     }
+    case 'http': {
+      const method = (step.method ?? 'GET').toUpperCase();
+      try {
+        const res = await fetch(resolve(step.value!), { method });
+        console.log(`   🌐 ${method} → ${res.status}`);
+      } catch { /* housekeeping, not the point of the rehearsal */ }
+      break;
+    }
     case 'click': {
       const s = step as FlowStep;
       await locator(step.selector!, s.nth).waitFor({ timeout: 8000 });
@@ -63,6 +72,61 @@ async function executeStep(
       const s = step as FlowStep;
       await locator(step.selector!, s.nth).waitFor({ timeout: 8000 });
       await locator(step.selector!, s.nth).press('Tab');
+      break;
+    }
+    case 'mailpit_open': {
+      // Shows the newest email to `email` and stores the link matching
+      // `pattern` in the variable named by `value`.
+      const flowStep = step as FlowStep;
+      const mailpitUrl = config.mailpit_url ?? 'http://localhost:8025';
+      const link = await openMailpitLink(page, mailpitUrl, resolve(flowStep.email!), flowStep.pattern ?? 'https?://');
+      variables[flowStep.value ?? 'link'] = link;
+      console.log(`   📬 ${flowStep.email} → $\{${flowStep.value ?? 'link'}} = ${link}`);
+      break;
+    }
+    case 'select': {
+      // Picks an <option> of a native <select> by value (or label).
+      const flowStep = step as FlowStep;
+      const el = locator(step.selector!, flowStep.nth);
+      await el.waitFor({ timeout: 8000 });
+      await el.selectOption(resolve(step.value!));
+      break;
+    }
+    case 'draw': {
+      // A signature-like stroke across a canvas, with the real mouse so it is
+      // visible in the recording. The pause after mousedown lets pads that keep
+      // "drawing" in React state commit it before the moves arrive.
+      const flowStep = step as FlowStep;
+      const el = locator(step.selector!, flowStep.nth);
+      await el.waitFor({ timeout: 15000 });
+      await el.scrollIntoViewIfNeeded();
+      const box = await el.boundingBox();
+      if (!box) throw new Error(`draw: ${step.selector} has no box`);
+      const at = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
+      const path: Array<[number, number]> = [
+        [0.18, 0.62], [0.24, 0.35], [0.30, 0.66], [0.36, 0.40], [0.42, 0.63],
+        [0.50, 0.45], [0.56, 0.60], [0.64, 0.38], [0.70, 0.58], [0.80, 0.50],
+      ];
+      await page.mouse.move(...at(...path[0]), { steps: 10 });
+      await page.mouse.down();
+      await page.waitForTimeout(80);
+      for (const p of path.slice(1)) await page.mouse.move(...at(...p), { steps: 6 });
+      await page.mouse.up();
+      break;
+    }
+    case 'eval': {
+      // Runs a JS snippet in the page (value). For UI that only moves by
+      // script, e.g. scrolling a document inside an iframe.
+      await page.evaluate(resolve(step.value!));
+      break;
+    }
+    case 'highlight': {
+      const s = step as FlowStep;
+      await locator(step.selector!, s.nth).waitFor({ timeout: 8000 });
+      if (s.all) {
+        const n = await page.locator(step.selector!).count();
+        process.stdout.write(`(${n} matches) `);
+      }
       break;
     }
     case 'hover': {
@@ -122,6 +186,15 @@ async function executeStep(
       console.log(`   ℹ️  mailpit_code → using fake code "123456" for $\{${varName}}`);
       break;
     }
+    case 'upload': {
+      const s = step as FlowStep;
+      const sel = step.selector ?? 'input[type="file"]';
+      const filePath = resolve(step.value!);
+      const input = locator(sel, s.nth);
+      await input.waitFor({ state: 'attached', timeout: 8000 });
+      await input.setInputFiles(filePath);
+      break;
+    }
     case 'screenshot':
       break;
   }
@@ -152,7 +225,21 @@ async function main(): Promise<void> {
 
   const variables: Record<string, string> = {};
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
-  const context = await browser.newContext({ viewport: flow.viewport });
+  // Same locale the recording will use, so a rehearsal exercises the copy the
+  // video is going to show rather than whatever Playwright defaults to.
+  const rehearsalLocale =
+    flow.locale ??
+    (lang
+      ? (([language, region]) =>
+          region ? `${language.toLowerCase()}-${region.toUpperCase()}` : language.toLowerCase())(
+          lang.split(/[-_]/),
+        )
+      : undefined);
+
+  const context = await browser.newContext({
+    viewport: flow.viewport,
+    ...(rehearsalLocale ? { locale: rehearsalLocale } : {}),
+  });
   const page = await context.newPage();
 
   // ── Phase 1: Setup ──────────────────────────────────────────────────────────
@@ -164,7 +251,12 @@ async function main(): Promise<void> {
       await page.goto(`${config.base_url}/login`, { waitUntil: 'domcontentloaded', timeout: 15000 });
       await page.locator('#email').fill(email);
       await page.locator('#password').fill(password);
-      await page.locator('button[type=submit]').click();
+      const submitBtn = page.locator('button[type=submit]');
+      if (await submitBtn.count()) {
+        await submitBtn.first().click();
+      } else {
+        await page.locator('#password').press('Enter');
+      }
       await page.waitForURL((url) => !url.pathname.endsWith('/login'), { timeout: 12000 });
       console.log(`✅ → ${page.url()}`);
     } catch (e) {

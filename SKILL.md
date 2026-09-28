@@ -101,6 +101,7 @@ git pull
 | **ElevenLabs**      | Excellent | Free tier / paid       | Multilingual — any language, no extra config          |
 | **OpenAI TTS**      | Very good | Paid API               | Multilingual — any language, no extra config          |
 | **Google Gemini**   | Excellent | Free tier (AI Studio)  | Multilingual — Kore voice recommended for Spanish     |
+| **QVox** (local)    | Very good | **Free**, local server | Qwen3-TTS: clone a voice from a wav, or describe one  |
 
 For full setup instructions, voice models by language, and environment variables → see [TTS-PROVIDERS.md](TTS-PROVIDERS.md).
 
@@ -657,6 +658,36 @@ The viewer never sees these steps.
 | `scroll`       | `"down"` \| `"up"` \| px  | CSS (optional) | scroll page or element into view                                   |
 | `wait`         | —                         | —              | pause for `action_ms` ms — use for narration windows               |
 | `mailpit_code` | variable name             | —              | **Mailpit only** — extract 6-digit OTP, store in variable          |
+| `mailpit_open` | variable name             | —              | **Mailpit only** — show the newest mail to `email` (HTML view) and store the first link matching `pattern` |
+| `highlight`    | —                         | CSS            | callout: dims the page, frames the element(s) with a label pill (`label`, `all`, `pad`, `cursor`) — stays up through following `wait` steps |
+| `select`       | option value              | CSS            | `selectOption` on a native `<select>` |
+| `draw`         | —                         | CSS (canvas)   | signature-like stroke with the real mouse (visible in the video) |
+| `eval`         | JS expression             | —              | run JS in the page (e.g. scroll a document inside an iframe); promises are awaited |
+
+### Callouts instead of a bare cursor
+
+Prefer `highlight` over `hover` whenever the narration names something on screen:
+the viewer sees a framed box with a label, not just a dot drifting to it. The
+cursor stops just outside the element's left edge, so the app's own hover
+tooltips don't open over the label. Use `all: true` to frame every match (e.g.
+all status badges) and `cursor: false` for things in a sidebar with tooltips.
+Colors: `VDB_HL_COLOR`, `VDB_HL_LABEL_BG`, `VDB_HL_DIM` in `.env`.
+
+### Per-project TTS settings
+
+`<project>/.video-docs/.env` overrides the skill's `.env` (shell env still wins),
+so one app can narrate with QVox while the default stays elsewhere:
+
+```bash
+TTS_PROVIDER=qvox
+QVOX_URL=http://127.0.0.1:5111/v1
+QVOX_LANGUAGE=Spanish
+QVOX_CLONE=voices/narrator-ref.wav   # relative to .video-docs/; or QVOX_INSTRUCT="..."
+QVOX_TEMPERATURE=0.7
+QVOX_TEMPO=1.12                       # atempo speed-up; >1.15 sounds artificial
+```
+
+QVox output is trimmed and loudness-normalized (-16 LUFS) automatically.
 
 ### Variable substitution
 

@@ -127,7 +127,21 @@ TTS_PROVIDER=google
 GEMINI_API_KEY=AIzaSy...
 GEMINI_VOICE=Kore              # see voice list below
 GEMINI_TTS_MODEL=gemini-2.5-flash-preview-tts
+
+# Optional — extra keys to rotate through when the free tier rate-limits.
+# Any GEMINI_API_KEY_<n> is picked up, in numeric order; gaps are fine.
+GEMINI_API_KEY_1=AIzaSy...
+GEMINI_API_KEY_2=AIzaSy...
+GEMINI_API_KEY_3=AIzaSy...
 ```
+
+**Rate limits and key rotation.** The free tier limits requests per key per
+minute, and a documentation run is a few hundred short calls back to back —
+enough that a single key spends most of its wall clock waiting. Set
+`GEMINI_API_KEY_1` upward and a 429 moves to the next key instead of sleeping;
+the run only waits once every key has refused the same narration in a row. The
+cursor is global, so a key that just rate-limited is not retried on the next
+narration. Four keys turn a ~2 hour run into roughly 30 minutes.
 
 **Available voices** (all work in any language):
 
@@ -185,5 +199,6 @@ bash scripts/run-all.sh projects/<app>/flows/<flow>.json --skip-video
 | `PIPER_NOISE_SCALE` | piper | `0.9` | Voice variation |
 | `PIPER_NOISE_W` | piper | `0.8` | Phoneme duration variation |
 | `GEMINI_API_KEY` | google | — | Google AI Studio API key |
+| `GEMINI_API_KEY_1`…`_N` | google | — | Extra keys to rotate through on rate limits |
 | `GEMINI_VOICE` | google | `Kore` | Voice name (Kore, Aoede, Charon, Puck…) |
 | `GEMINI_TTS_MODEL` | google | `gemini-2.5-flash-preview-tts` | Gemini TTS model |

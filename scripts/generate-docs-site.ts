@@ -63,6 +63,38 @@ function getVideoDuration(mp4: string): number | undefined {
   } catch { return undefined; }
 }
 
+/**
+ * Every rendered flow, whichever layout its output landed in.
+ *
+ * A run with no language writes `output/<flow>/`, one under `flows/es/` writes
+ * `output/es/<flow>/`. Both are current, so this returns the flow's name
+ * alongside the language directory it sits in -- the name is what matches the
+ * flow JSON, the language is only ever a path segment.
+ */
+function renderedFlows(outputBase: string): Array<{ id: string; lang?: string; dir: string }> {
+  const dirsIn = (at: string) =>
+    fs.readdirSync(at).filter((f) => f !== 'docs' && fs.statSync(path.join(at, f)).isDirectory());
+
+  const found: Array<{ id: string; lang?: string; dir: string }> = [];
+
+  for (const entry of dirsIn(outputBase)) {
+    const at = path.join(outputBase, entry);
+
+    // A flow directory holds `final/`; anything else holding directories is a
+    // language. Testing for the marker beats keeping a list of language codes.
+    if (fs.existsSync(path.join(at, 'final'))) {
+      found.push({ id: entry, dir: at });
+      continue;
+    }
+
+    for (const nested of dirsIn(at)) {
+      found.push({ id: nested, lang: entry, dir: path.join(at, nested) });
+    }
+  }
+
+  return found;
+}
+
 function discoverSections(): DocsSiteSection[] {
   const outputBase = path.join(projectRoot, 'output');
   const flowsDir   = path.join(projectRoot, 'flows');
@@ -70,12 +102,10 @@ function discoverSections(): DocsSiteSection[] {
   if (!fs.existsSync(outputBase)) { console.warn(`No output directory: ${outputBase}`); return []; }
 
   const sections: DocsSiteSection[] = [];
-  const folders = fs.readdirSync(outputBase)
-    .filter(f => f !== 'docs' && fs.statSync(path.join(outputBase, f)).isDirectory());
 
-  for (const folder of folders) {
-    const mp4   = path.join(outputBase, folder, 'final', `${folder}.mp4`);
-    const thumb = path.join(outputBase, folder, 'final', `${folder}-thumb.jpg`);
+  for (const { id: folder, lang, dir } of renderedFlows(outputBase)) {
+    const mp4   = path.join(dir, 'final', `${folder}.mp4`);
+    const thumb = path.join(dir, 'final', `${folder}-thumb.jpg`);
     if (!fs.existsSync(mp4)) continue;
 
     let title       = folder;
@@ -83,8 +113,11 @@ function discoverSections(): DocsSiteSection[] {
     let description: string | undefined;
     let steps:       string[] | undefined;
 
-    const flowPath     = path.join(flowsDir, `${folder}.json`);
-    const enrichedPath = path.join(flowsDir, `${folder}.enriched.json`);
+    // The flow lives beside its output: under `flows/<lang>/` when the run had
+    // a language, directly under `flows/` when it did not.
+    const flowDir      = lang ? path.join(flowsDir, lang) : flowsDir;
+    const flowPath     = path.join(flowDir, `${folder}.json`);
+    const enrichedPath = path.join(flowDir, `${folder}.enriched.json`);
 
     // Prefer base flow JSON for metadata (category, description, steps_summary)
     // Fall back to enriched if base doesn't exist
@@ -340,7 +373,25 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-
 `;
 }
 
-function genAppTsx(): string {
+/**
+ * The handful of words the site says on its own behalf, per language.
+ *
+ * Everything else on the page comes from the flows, so it is already in
+ * whichever language they were narrated in -- these are the only strings that
+ * would otherwise be English above a Spanish page.
+ */
+const UI_STRINGS: Record<string, { light: string; dark: string; tagline: (app: string) => string }> = {
+  es: { light: 'Claro', dark: 'Oscuro', tagline: (app) => `Guías paso a paso de ${app}` },
+  pt: { light: 'Claro', dark: 'Escuro', tagline: (app) => `Guias passo a passo de ${app}` },
+  en: { light: 'Light', dark: 'Dark', tagline: (app) => `Step-by-step guides for ${app}` },
+};
+
+function uiStrings(lang: string | undefined) {
+  return UI_STRINGS[(lang ?? 'en').toLowerCase()] ?? UI_STRINGS.en;
+}
+
+function genAppTsx(lang?: string): string {
+  const ui = uiStrings(lang);
   return `import { useState, useEffect } from 'react';
 import { APP_TITLE, APP_DESCRIPTION, SECTIONS, CATEGORIES, type Section } from './sections';
 
@@ -356,7 +407,7 @@ function fmt(sec?: number): string {
 function ThemeBtn({ theme, toggle }: { theme: Theme; toggle: () => void }) {
   return (
     <button className="theme-btn" onClick={toggle}>
-      {theme === 'dark' ? '☀' : '☾'} {theme === 'dark' ? 'Light' : 'Dark'}
+      {theme === 'dark' ? '☀' : '☾'} {theme === 'dark' ? '${ui.light}' : '${ui.dark}'}
     </button>
   );
 }
@@ -474,9 +525,41 @@ function DetailPage({ id, onBack, onSelect }: { id: string; onBack: () => void; 
   );
 }
 
+/**
+ * Which guide the address bar is pointing at.
+ *
+ * The section lives in the hash so a single guide has an address of its own:
+ * that is what lets the product link straight at the one that explains the
+ * screen somebody is on, and what makes a shared link land where the sender
+ * meant it to.
+ */
+function idFromHash(): string | null {
+  const raw = window.location.hash.replace('#', '');
+  const id = raw.startsWith('/') ? raw.slice(1) : raw;
+  return id && SECTIONS.some(s => s.id === id) ? id : null;
+}
+
 export default function App() {
   const [theme, setTheme]     = useState<Theme>(() => (localStorage.getItem('docs-theme') as Theme) ?? 'dark');
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActive] = useState<string | null>(idFromHash);
+
+  // The hash is the state, so Back and a pasted link both work without either
+  // of them being handled separately.
+  useEffect(() => {
+    const sync = () => setActive(idFromHash());
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+
+  const setActiveId = (id: string | null) => {
+    if (id) window.location.hash = '/' + id;
+    else if (window.location.hash) window.history.pushState('', '', window.location.pathname + window.location.search);
+    setActive(id);
+  };
+
+  // Opening a guide from a link should start at its top, not wherever the
+  // previous page happened to be scrolled to.
+  useEffect(() => { window.scrollTo(0, 0); }, [activeId]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -521,8 +604,10 @@ export default function App() {
 
 function generateNewSite(sections: DocsSiteSection[]) {
   const title       = config.app_name;
+  // The flows' language, so the site's own words match the narration.
+  const lang = sections.find((s) => s.lang)?.lang ?? (config as { locale?: string }).locale;
   const description = (config as { description?: string }).description
-    ?? `Step-by-step guides for ${title}`;
+    ?? uiStrings(lang).tagline(title);
 
   console.log(`\n📁 Creating docs site at: ${outputDir}\n`);
   fs.mkdirSync(path.join(outputDir, 'src'), { recursive: true });
@@ -536,7 +621,7 @@ function generateNewSite(sections: DocsSiteSection[]) {
   fs.writeFileSync(path.join(outputDir, 'src/main.tsx'),       genMainTsx());
   fs.writeFileSync(path.join(outputDir, 'src/index.css'),      genIndexCss());
   fs.writeFileSync(path.join(outputDir, 'src/sections.ts'),    genSectionsTs(sections, title, description));
-  fs.writeFileSync(path.join(outputDir, 'src/App.tsx'),        genAppTsx());
+  fs.writeFileSync(path.join(outputDir, 'src/App.tsx'),        genAppTsx(lang));
 
   console.log('  ✓ React app files written');
 }
@@ -546,12 +631,18 @@ function copyVideos(sections: DocsSiteSection[], targetDir: string) {
   const outputBase = path.join(projectRoot, 'output');
   fs.mkdirSync(videosDir, { recursive: true });
 
+  // Where each rendered flow actually sits, so a language subfolder is copied
+  // from rather than looked for one level too high.
+  const dirOf = new Map(renderedFlows(outputBase).map((f) => [f.id, f.dir]));
+
   for (const s of sections) {
-    const src  = path.join(outputBase, s.id, 'final', `${s.id}.mp4`);
+    const from = dirOf.get(s.id) ?? path.join(outputBase, s.id);
+
+    const src  = path.join(from, 'final', `${s.id}.mp4`);
     const dst  = path.join(videosDir, `${s.id}.mp4`);
     if (fs.existsSync(src)) { fs.copyFileSync(src, dst); console.log(`  ✓ Copied: ${s.id}.mp4`); }
 
-    const ts = path.join(outputBase, s.id, 'final', `${s.id}-thumb.jpg`);
+    const ts = path.join(from, 'final', `${s.id}-thumb.jpg`);
     const td = path.join(videosDir, `${s.id}-thumb.jpg`);
     if (fs.existsSync(ts)) fs.copyFileSync(ts, td);
   }

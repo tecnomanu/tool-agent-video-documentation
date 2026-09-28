@@ -94,3 +94,31 @@ export function loadConfig(root: string) {
   if (!fs.existsSync(p)) throw new Error(`config.json not found: ${p}`);
   return JSON.parse(fs.readFileSync(p, 'utf-8'));
 }
+
+// ── Mailpit: open a message and pick a link out of it ─────────────────────
+// Newest message to `toEmail`, polled for a while (mail is sent async). The
+// page is sent to Mailpit's plain HTML view of it, so a video can show the
+// email as the person receives it; the first href matching `pattern` is
+// returned for a following `navigate ${var}` step.
+export async function openMailpitLink(
+  page: import('playwright').Page, mailpitUrl: string, toEmail: string, pattern: string, show = true,
+): Promise<string> {
+  const re = new RegExp(pattern);
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const res = await fetch(`${mailpitUrl}/api/v1/search?query=${encodeURIComponent(`to:"${toEmail}"`)}&limit=5`);
+    const data = await res.json() as { messages?: Array<{ ID: string }> };
+    const id = data.messages?.[0]?.ID;
+    if (id) {
+      const msg = await (await fetch(`${mailpitUrl}/api/v1/message/${id}`)).json() as { HTML?: string; Text?: string };
+      const hrefs = [...(msg.HTML ?? '').matchAll(/href="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+      const text = [...(msg.Text ?? '').matchAll(/https?:\/\/\S+/g)].map((m) => m[0]);
+      const link = [...hrefs, ...text].find((h) => re.test(h));
+      if (link) {
+        if (show) await page.goto(`${mailpitUrl}/view/${id}.html`, { waitUntil: 'domcontentloaded' });
+        return link;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 750));
+  }
+  throw new Error(`mailpit_open: no message to ${toEmail} with a link matching /${pattern}/`);
+}
